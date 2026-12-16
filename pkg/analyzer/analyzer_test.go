@@ -159,3 +159,28 @@ func TestTryInitFromCLI(t *testing.T) {
 		t.Errorf("tryInitFromCLI did not set EntityFiles correctly, got: %v", EntityFiles)
 	}
 }
+
+// TestConcurrentPasses_doNotRace runs many analyzer passes at once, the way golangci-lint
+// does (one pass per package, in parallel). Run it with -race: the per-run
+// state (the set of reported positions) must not be shared between passes (forge#846).
+func TestConcurrentPasses_doNotRace(t *testing.T) {
+	testdata := setUp()
+	// An explicit config, so the result does not depend on flags left by another test.
+	analyzer := NewAnalyzer(map[string]any{
+		structsArg: []string{
+			"UnProtectedEntity", "Entity", "SubEntity", "Entity2", "SubEntity2", "SubSubEntity2",
+			"Entity3", "SubEntity3", "SubSubEntity3", "Entity4", "SubEntity4", "SubSubEntity4",
+			"RepositoryImpl", "SubEntityWithPtrComposition", "SubEntityWithComposition",
+		},
+	})
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			analysistest.Run(t, testdata, analyzer, "protectall")
+		}()
+	}
+	wg.Wait()
+}

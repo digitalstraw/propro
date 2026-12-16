@@ -35,7 +35,6 @@ var (
 
 	ProtectedStructsMap map[string]bool
 	protectAllStructs   bool
-	seen                map[string]bool
 	cfg                 map[string]any
 
 	ErrNotInspectAnalyzer = errors.New("inspect analyzer result is not *inspector.Inspector")
@@ -66,7 +65,9 @@ func NewAnalyzer(inputCfg map[string]any) *analysis.Analyzer {
 func run(pass *analysis.Pass) (any, error) {
 	setUpFromInput()
 
-	seen = make(map[string]bool)
+	// Per-pass state: golangci-lint calls run for many packages in parallel, so nothing
+	// written during a pass may live at package level (forge#846).
+	reported := map[string]bool{}
 	aliasMap := map[types.Object]*ast.SelectorExpr{}
 
 	insp, ok := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
@@ -83,9 +84,9 @@ func run(pass *analysis.Pass) (any, error) {
 	insp.Preorder(inNodes, func(n ast.Node) {
 		switch node := n.(type) {
 		case *ast.AssignStmt:
-			handleAssignStmt(pass, node, aliasMap)
+			handleAssignStmt(pass, node, aliasMap, reported)
 		case *ast.IncDecStmt:
-			handleIncDecStmt(pass, node, aliasMap)
+			handleIncDecStmt(pass, node, aliasMap, reported)
 		case *ast.CallExpr:
 			handleCallExpr(pass, node, aliasMap)
 		}
@@ -210,19 +211,23 @@ func loadEntityList(filePath string) map[string]bool {
 }
 
 // handleAssignStmt processes assignments and checks mutations.
-func handleAssignStmt(pass *analysis.Pass, node *ast.AssignStmt, aliasMap map[types.Object]*ast.SelectorExpr) {
+func handleAssignStmt(
+	pass *analysis.Pass, node *ast.AssignStmt, aliasMap map[types.Object]*ast.SelectorExpr, reported map[string]bool,
+) {
 	trackAlias(pass, node, aliasMap)
 	for _, lhs := range node.Lhs {
 		if sel := resolveMutationTarget(pass, lhs, aliasMap); sel != nil {
-			handleSelectorMutation(pass, sel)
+			handleSelectorMutation(pass, sel, reported)
 		}
 	}
 }
 
 // handleIncDecStmt handles ++/-- operations.
-func handleIncDecStmt(pass *analysis.Pass, node *ast.IncDecStmt, aliasMap map[types.Object]*ast.SelectorExpr) {
+func handleIncDecStmt(
+	pass *analysis.Pass, node *ast.IncDecStmt, aliasMap map[types.Object]*ast.SelectorExpr, reported map[string]bool,
+) {
 	if sel := resolveMutationTarget(pass, node.X, aliasMap); sel != nil {
-		handleSelectorMutation(pass, sel)
+		handleSelectorMutation(pass, sel, reported)
 	}
 }
 
@@ -287,12 +292,12 @@ func resolveMutationTarget(pass *analysis.Pass, expr ast.Expr, aliasMap map[type
 }
 
 // handleSelectorMutation validates selector and reports if it's a forbidden mutation.
-func handleSelectorMutation(pass *analysis.Pass, sel *ast.SelectorExpr) {
+func handleSelectorMutation(pass *analysis.Pass, sel *ast.SelectorExpr, reported map[string]bool) {
 	structName, fieldName, protectionViolated := guardProtectedFieldMutation(pass, sel)
 	if !protectionViolated {
 		return
 	}
-	reportIssue(pass, sel.Pos(), structName, fieldName)
+	reportIssue(pass, reported, sel.Pos(), structName, fieldName)
 }
 
 // guardProtectedFieldMutation does the heavy checks: exported, protected struct, embedded, method.
@@ -412,13 +417,13 @@ func isEmbeddedField(pass *analysis.Pass, sel *ast.SelectorExpr, fieldName strin
 	return false
 }
 
-// reportIssue reports the forbidden mutation if not already reported.
-func reportIssue(pass *analysis.Pass, pos token.Pos, structName, fieldName string) {
+// reportIssue reports the forbidden mutation if not already reported in this pass.
+func reportIssue(pass *analysis.Pass, reported map[string]bool, pos token.Pos, structName, fieldName string) {
 	key := fmt.Sprintf("%s.%s.%d", structName, fieldName, pos)
-	if seen[key] {
+	if reported[key] {
 		return
 	}
-	seen[key] = true
+	reported[key] = true
 
 	pass.Reportf(pos, "assignment to exported field %s.%s is forbidden outside its methods", structName, fieldName)
 }
