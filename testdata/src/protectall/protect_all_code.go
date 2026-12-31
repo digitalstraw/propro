@@ -93,6 +93,7 @@ type SubEntityWithPtrComposition struct {
 
 type SubEntityWithComposition struct {
 	Entity
+	SubEntityInterface
 
 	ProtectedField string
 }
@@ -158,7 +159,7 @@ func SomeFunc10() {
 
 func SomeFunc11() {
 	e := &SubEntityWithPtrComposition{}
-	e.Entity = &Entity{
+	e.Entity = &Entity{ // want "assignment to exported field SubEntityWithPtrComposition.Entity is forbidden outside its methods"
 		ProtectedField: "initial",
 	}
 	e.ProtectedField = "value" // want "assignment to exported field SubEntityWithPtrComposition.ProtectedField is forbidden outside its methods"
@@ -166,7 +167,8 @@ func SomeFunc11() {
 
 func SomeFunc12() {
 	e := &SubEntityWithComposition{}
-	e.Entity = Entity{
+	e.SubEntityInterface = &SubEntity{}
+	e.Entity = Entity{ // want "assignment to exported field SubEntityWithComposition.Entity is forbidden outside its methods"
 		ProtectedField: "initial",
 	}
 	e.ProtectedField = "value" // want "assignment to exported field SubEntityWithComposition.ProtectedField is forbidden outside its methods"
@@ -174,14 +176,14 @@ func SomeFunc12() {
 
 func SomeFunc13() {
 	e := &SubEntityWithPtrComposition{}
-	e.Entity = &Entity{}
+	e.Entity = &Entity{}                // want "assignment to exported field SubEntityWithPtrComposition.Entity is forbidden outside its methods"
 	e.Entity.ProtectedField = "initial" // want "assignment to exported field Entity.ProtectedField is forbidden outside its methods"
 	e.ProtectedField = "value"          // want "assignment to exported field SubEntityWithPtrComposition.ProtectedField is forbidden outside its methods"
 }
 
 func SomeFunc14() {
 	e := &SubEntityWithComposition{}
-	e.Entity = Entity{}
+	e.Entity = Entity{}                 // want "assignment to exported field SubEntityWithComposition.Entity is forbidden outside its methods"
 	e.Entity.ProtectedField = "initial" // want "assignment to exported field Entity.ProtectedField is forbidden outside its methods"
 	e.ProtectedField = "value"          // want "assignment to exported field SubEntityWithComposition.ProtectedField is forbidden outside its methods"
 }

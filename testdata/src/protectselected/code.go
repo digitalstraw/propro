@@ -27,7 +27,20 @@ type SubEntityInterface interface {
 }
 
 type SubEntity struct {
+	Entity
+	UnProtectedEntity
 	ProtectedField string
+}
+
+func (s *SubEntity) ResetEntity() {
+	s.Entity = Entity{}
+}
+
+func ReplaceEmbedded(s *SubEntity) {
+	s.Entity = Entity{} // want "assignment to exported field SubEntity.Entity is forbidden outside its methods"
+	p := &s.Entity      // want "assignment to exported field SubEntity.Entity is forbidden outside its methods"
+	*p = Entity{}
+	s.UnProtectedEntity = UnProtectedEntity{}
 }
 
 func (s *SubEntity) SetProtectedField(value string) {

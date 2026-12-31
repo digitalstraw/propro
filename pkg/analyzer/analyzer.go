@@ -327,7 +327,7 @@ func guardProtectedFieldMutation(pass *analysis.Pass, sel *ast.SelectorExpr) (st
 		return "", "", false
 	}
 
-	if isEmbeddedField(pass, sel, fieldName) {
+	if isUnprotectedEmbeddedField(pass, sel) {
 		return "", "", false
 	}
 
@@ -395,26 +395,24 @@ func namedTypeName(t types.Type) string {
 	return ""
 }
 
-// isEmbeddedField checks if the field is embedded in the struct.
-func isEmbeddedField(pass *analysis.Pass, sel *ast.SelectorExpr, fieldName string) bool {
-	t := deref(pass.TypesInfo.TypeOf(sel.X))
-	n, ok := t.(*types.Named)
-	if !ok {
+// isUnprotectedEmbeddedField exempts embeddings unless they hold a protected struct.
+func isUnprotectedEmbeddedField(pass *analysis.Pass, sel *ast.SelectorExpr) bool {
+	selection := pass.TypesInfo.Selections[sel]
+	if selection == nil {
 		return false
 	}
 
-	s, ok := n.Underlying().(*types.Struct)
-	if !ok {
+	field, ok := selection.Obj().(*types.Var)
+	if !ok || !field.Embedded() {
 		return false
 	}
 
-	for i := range s.NumFields() {
-		f := s.Field(i)
-		if f.Embedded() && f.Name() == fieldName {
-			return true
-		}
+	base := types.Unalias(deref(types.Unalias(field.Type())))
+	if _, ok := base.Underlying().(*types.Struct); !ok {
+		return true
 	}
-	return false
+
+	return !protectAllStructs && !ProtectedStructsMap[namedTypeName(base)]
 }
 
 // reportIssue reports the forbidden mutation if not already reported in this pass.
